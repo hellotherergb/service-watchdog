@@ -65,6 +65,14 @@ function Hide-ConsoleWindow {
 }
 
 if (-not (Test-IsAdministrator)) {
+    try {
+        $silent = Get-ScheduledTask -TaskName 'ServiceWatchdogRun' -ErrorAction SilentlyContinue
+        if ($silent) {
+            Start-ScheduledTask -TaskName 'ServiceWatchdogRun'
+            exit
+        }
+    }
+    catch {}
     $arg = "-STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`""
     try {
         Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -ArgumentList $arg | Out-Null
@@ -86,6 +94,7 @@ if (-not (Test-IsAdministrator)) {
 
 $script:AppName = 'Service Watchdog'
 $script:TaskName = 'ServiceWatchdog'
+$script:TaskNameRun = 'ServiceWatchdogRun'
 $script:ConfigDir = Join-Path $env:APPDATA 'ServiceWatchdog'
 $script:ConfigPath = Join-Path $script:ConfigDir 'config.json'
 $script:Watched = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
@@ -174,6 +183,21 @@ function Test-StartupEnabled {
     catch {
         return $false
     }
+}
+
+function Register-SilentLaunchTask {
+    if ([string]::IsNullOrWhiteSpace($PSCommandPath)) { return }
+    if (-not (Test-IsAdministrator)) { return }
+    try {
+        $file = $PSCommandPath
+        $arg = "-STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$file`""
+        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
+        $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -RunLevel Highest -LogonType Interactive
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+        Unregister-ScheduledTask -TaskName $script:TaskNameRun -Confirm:$false -ErrorAction SilentlyContinue
+        Register-ScheduledTask -TaskName $script:TaskNameRun -Action $action -Principal $principal -Settings $settings -Description 'Opens Service Watchdog already elevated so later launches skip the Administrator prompt.' | Out-Null
+    }
+    catch {}
 }
 
 function Set-StartupEnabled([bool]$enabled) {
@@ -860,6 +884,7 @@ $startupBox.Tag = 'loading'
 $startupBox.Checked = Test-StartupEnabled
 $startupBox.Tag = $null
 
+Register-SilentLaunchTask
 Write-AppLog 'Running as Administrator. Services and apps are stopped/closed only - never deleted.'
 $script:LoadedOnce = $false
 $timer.Start()
